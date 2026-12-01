@@ -197,13 +197,28 @@ final class IslandActivityCoordinator {
     }
 
     func removeActivities(for moduleID: IslandModuleID) {
-        let previousCount = activities.count
-        activities = activities.filter { $0.value.moduleID != moduleID }
-        if activities.count != previousCount {
-            forgetRemovedActivities()
-            scheduleExpiry()
-            onStateDidChange?()
+        replaceActivities(for: moduleID, with: nil)
+    }
+
+    func replaceActivities(for moduleID: IslandModuleID, with activity: IslandActivity?,
+                           at date: Date = Date()) {
+        var updatedActivities = activities.filter { $0.value.moduleID != moduleID }
+        if let activity {
+            guard activity.moduleID == moduleID,
+                  updatedActivities[activity.id] == nil else { return }
+            updatedActivities[activity.id] = activity
         }
+        guard updatedActivities != activities else { return }
+
+        // Keep the original spotlight for activities that survive a replacement.
+        if let activity, activities[activity.id] == nil {
+            firstPublishedAt[activity.id] = date
+        }
+        activities = updatedActivities
+        forgetRemovedActivities()
+        scheduleExpiry()
+        scheduleSpotlightEnd(at: date)
+        onStateDidChange?()
     }
 
     /// Advisory alerts (AI limits, system load, power changes) announce

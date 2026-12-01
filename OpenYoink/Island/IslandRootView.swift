@@ -400,10 +400,10 @@ struct IslandRootView: View {
         let actionLabel = isPlaying ? String(localized: "Pause") : String(localized: "Play")
         return Button {
             guard !isSendingCompactMediaCommand else { return }
+            isSendingCompactMediaCommand = true
             Task {
-                isSendingCompactMediaCommand = true
+                defer { isSendingCompactMediaCommand = false }
                 _ = await nowPlayingStore.send(.togglePlayPause)
-                isSendingCompactMediaCommand = false
             }
         } label: {
             ZStack {
@@ -416,26 +416,20 @@ struct IslandRootView: View {
                 .scaleEffect(showsTransportControl ? 0.84 : 0.92)
                 .opacity(showsTransportControl ? 0 : 1)
 
-                Group {
-                    if isSendingCompactMediaCommand {
-                        ProgressView().controlSize(.mini)
-                    } else {
-                        Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(mediaAccent.color)
+                Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(mediaAccent.color)
+                    .frame(width: 30, height: 22)
+                    .background {
+                        Capsule()
+                            .fill(Color.white.opacity(0.10))
+                            .overlay {
+                                Capsule().strokeBorder(mediaAccent.color.opacity(0.38),
+                                                       lineWidth: 0.75)
+                            }
                     }
-                }
-                .frame(width: 30, height: 22)
-                .background {
-                    Capsule()
-                        .fill(Color.white.opacity(0.10))
-                        .overlay {
-                            Capsule().strokeBorder(mediaAccent.color.opacity(0.38),
-                                                   lineWidth: 0.75)
-                        }
-                }
-                .scaleEffect(showsTransportControl ? 1 : 0.82)
-                .opacity(showsTransportControl ? 1 : 0)
+                    .scaleEffect(showsTransportControl ? 1 : 0.82)
+                    .opacity(showsTransportControl ? 1 : 0)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())

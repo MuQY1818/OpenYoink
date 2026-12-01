@@ -559,7 +559,7 @@ final class AIUsageModuleStore: IslandModuleRuntime {
     }
 
     let descriptor = IslandModuleCatalog.descriptor(for: .aiUsage)
-    let events: AsyncStream<IslandModuleEvent>
+    let events: AsyncStream<IslandModuleRuntimeEvent>
 
     private(set) var status: Status = .idle
     private(set) var snapshot: AIUsageSnapshot?
@@ -570,7 +570,7 @@ final class AIUsageModuleStore: IslandModuleRuntime {
     @ObservationIgnored private let compactMetric: @MainActor () -> AIUsageCompactMetric
     @ObservationIgnored private let alertsEnabled: @MainActor () -> Bool
     @ObservationIgnored private let now: @MainActor () -> Date
-    @ObservationIgnored private let continuation: AsyncStream<IslandModuleEvent>.Continuation
+    @ObservationIgnored private let continuation: AsyncStream<IslandModuleRuntimeEvent>.Continuation
     @ObservationIgnored private var pollingTask: Task<Void, Never>?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored nonisolated(unsafe) private var policyToken: NSObjectProtocol?
@@ -588,7 +588,7 @@ final class AIUsageModuleStore: IslandModuleRuntime {
         self.compactMetric = compactMetric
         self.alertsEnabled = alertsEnabled
         self.now = now
-        let stream = AsyncStream<IslandModuleEvent>.makeStream()
+        let stream = AsyncStream<IslandModuleRuntimeEvent>.makeStream()
         events = stream.stream
         continuation = stream.continuation
     }
@@ -621,7 +621,7 @@ final class AIUsageModuleStore: IslandModuleRuntime {
         if let policyToken { NotificationCenter.default.removeObserver(policyToken) }
         policyToken = nil
         alertEvaluator.reset()
-        continuation.yield(.removeAllActivities)
+        continuation.yield(.activity(.removeAllActivities))
     }
 
     /// Opening the module refreshes data that is older than `maxAge`.
@@ -721,7 +721,7 @@ final class AIUsageModuleStore: IslandModuleRuntime {
         let date = now()
         for (window, threshold) in crossed {
             let percent = AIUsageFormat.percent(window.fraction)
-            continuation.yield(.publishActivity(IslandActivity(
+            let activity = IslandActivity(
                 id: "aiUsage.limit.\(window.id).\(Int(threshold * 100))",
                 moduleID: .aiUsage,
                 priority: .systemWarning,
@@ -729,7 +729,8 @@ final class AIUsageModuleStore: IslandModuleRuntime {
                 detail: AIUsageFormat.reset(window.resetsAt, now: date),
                 systemImage: "gauge.with.dots.needle.100percent",
                 expiresAt: date.addingTimeInterval(10 * 60)
-            )))
+            )
+            continuation.yield(.activity(.publishActivity(activity)))
         }
     }
 

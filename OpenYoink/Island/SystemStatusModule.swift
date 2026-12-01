@@ -467,12 +467,12 @@ struct SystemApplicationAlertEvaluator: Sendable {
 @Observable
 final class SystemStatusModuleStore: IslandModuleRuntime {
     let descriptor = IslandModuleCatalog.descriptor(for: .system)
-    let events: AsyncStream<IslandModuleEvent>
+    let events: AsyncStream<IslandModuleRuntimeEvent>
 
     private let provider: any SystemStatusProviding
     private let isSelectedAndExpanded: @MainActor () -> Bool
     private let now: @MainActor () -> Date
-    private let continuation: AsyncStream<IslandModuleEvent>.Continuation
+    private let continuation: AsyncStream<IslandModuleRuntimeEvent>.Continuation
     @ObservationIgnored private var samplingTask: Task<Void, Never>?
     @ObservationIgnored private var immediateRefreshTask: Task<Void, Never>?
     @ObservationIgnored nonisolated(unsafe) private var notificationTokens: [NSObjectProtocol] = []
@@ -496,7 +496,7 @@ final class SystemStatusModuleStore: IslandModuleRuntime {
         self.provider = provider
         self.isSelectedAndExpanded = isSelectedAndExpanded
         self.now = now
-        let stream = AsyncStream<IslandModuleEvent>.makeStream()
+        let stream = AsyncStream<IslandModuleRuntimeEvent>.makeStream()
         events = stream.stream
         continuation = stream.continuation
     }
@@ -547,7 +547,7 @@ final class SystemStatusModuleStore: IslandModuleRuntime {
         stopBatteryMonitoring()
         alerts = []
         publishedWarningIDs = []
-        continuation.yield(.removeAllActivities)
+        continuation.yield(.activity(.removeAllActivities))
     }
 
     func refresh() async {
@@ -561,7 +561,7 @@ final class SystemStatusModuleStore: IslandModuleRuntime {
 
     func ignoreAlert(id: String) {
         ignoredWarningIDs.insert(id)
-        continuation.yield(.removeActivity(id: id))
+        continuation.yield(.activity(.removeActivity(id: id)))
         alerts.removeAll { $0.id == id }
     }
 
@@ -721,9 +721,9 @@ final class SystemStatusModuleStore: IslandModuleRuntime {
         let visible = next.filter { !ignoredWarningIDs.contains($0.id) }
         let nextIDs = Set(visible.map(\.id))
         for removedID in publishedWarningIDs.subtracting(nextIDs) {
-            continuation.yield(.removeActivity(id: removedID))
+            continuation.yield(.activity(.removeActivity(id: removedID)))
         }
-        for activity in visible { continuation.yield(.publishActivity(activity)) }
+        for activity in visible { continuation.yield(.activity(.publishActivity(activity))) }
         publishedWarningIDs = nextIDs
         alerts = visible
     }

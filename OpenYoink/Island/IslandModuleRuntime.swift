@@ -1,12 +1,17 @@
 import SwiftUI
 
+enum IslandModuleRuntimeEvent: Sendable {
+    case activity(IslandModuleEvent)
+    case replaceActivities(IslandActivity?)
+}
+
 /// Runtime boundary shared by every first-party Island module. The event
 /// stream is deliberately independent from SwiftUI so lifecycle and activity
 /// routing stay testable and cancellable.
 @MainActor
 protocol IslandModuleRuntime: AnyObject {
     var descriptor: IslandModuleDescriptor { get }
-    var events: AsyncStream<IslandModuleEvent> { get }
+    var events: AsyncStream<IslandModuleRuntimeEvent> { get }
     func start()
     func stop()
 }
@@ -44,9 +49,9 @@ struct IslandModuleRegistration: Identifiable {
 @MainActor
 final class CallbackIslandModuleRuntime: IslandModuleRuntime {
     let descriptor: IslandModuleDescriptor
-    let events: AsyncStream<IslandModuleEvent>
+    let events: AsyncStream<IslandModuleRuntimeEvent>
 
-    private let continuation: AsyncStream<IslandModuleEvent>.Continuation
+    private let continuation: AsyncStream<IslandModuleRuntimeEvent>.Continuation
     private let startAction: @MainActor () -> Void
     private let stopAction: @MainActor () -> Void
     private(set) var isRunning = false
@@ -59,7 +64,7 @@ final class CallbackIslandModuleRuntime: IslandModuleRuntime {
         self.descriptor = descriptor
         self.startAction = start
         self.stopAction = stop
-        let stream = AsyncStream<IslandModuleEvent>.makeStream()
+        let stream = AsyncStream<IslandModuleRuntimeEvent>.makeStream()
         events = stream.stream
         continuation = stream.continuation
     }
@@ -77,12 +82,11 @@ final class CallbackIslandModuleRuntime: IslandModuleRuntime {
     }
 
     func replaceActivity(_ activity: IslandActivity?) {
-        continuation.yield(.removeAllActivities)
-        if let activity { continuation.yield(.publishActivity(activity)) }
+        continuation.yield(.replaceActivities(activity))
     }
 
     func publish(_ event: IslandModuleEvent) {
-        continuation.yield(event)
+        continuation.yield(.activity(event))
     }
 }
 
@@ -92,15 +96,15 @@ final class CallbackIslandModuleRuntime: IslandModuleRuntime {
 @MainActor
 final class TransfersModuleRuntime: IslandModuleRuntime {
     let descriptor = IslandModuleCatalog.descriptor(for: .transfers)
-    let events: AsyncStream<IslandModuleEvent>
+    let events: AsyncStream<IslandModuleRuntimeEvent>
 
     private let transferStore: TransferStore
-    private let continuation: AsyncStream<IslandModuleEvent>.Continuation
+    private let continuation: AsyncStream<IslandModuleRuntimeEvent>.Continuation
     private(set) var isRunning = false
 
     init(transferStore: TransferStore) {
         self.transferStore = transferStore
-        let stream = AsyncStream<IslandModuleEvent>.makeStream()
+        let stream = AsyncStream<IslandModuleRuntimeEvent>.makeStream()
         events = stream.stream
         continuation = stream.continuation
     }
@@ -114,14 +118,13 @@ final class TransfersModuleRuntime: IslandModuleRuntime {
     func stop() {
         guard isRunning else { return }
         isRunning = false
-        continuation.yield(.removeAllActivities)
+        continuation.yield(.activity(.removeAllActivities))
     }
 
     func refresh() {
         guard isRunning else { return }
-        continuation.yield(.removeAllActivities)
-        guard let task = transferStore.currentTask else { return }
-        continuation.yield(.publishActivity(Self.activity(for: task)))
+        let activity = transferStore.currentTask.map { Self.activity(for: $0) }
+        continuation.yield(.replaceActivities(activity))
     }
 
     private static func activity(for task: TransferTask) -> IslandActivity {
@@ -238,15 +241,17 @@ final class IslandModuleContainer {
         coordinator.removeActivities(for: registration.id)
     }
 
-    private func consume(_ event: IslandModuleEvent, from moduleID: IslandModuleID) {
+    private func consume(_ event: IslandModuleRuntimeEvent, from moduleID: IslandModuleID) {
         guard runningModuleIDs.contains(moduleID) else { return }
         switch event {
-        case let .publishActivity(activity):
+        case let .replaceActivities(activity):
+            coordinator.replaceActivities(for: moduleID, with: activity)
+        case let .activity(.publishActivity(activity)):
             guard activity.moduleID == moduleID else { return }
             coordinator.publish(activity)
-        case let .removeActivity(id):
+        case let .activity(.removeActivity(id)):
             coordinator.removeActivity(id: id)
-        case .removeAllActivities:
+        case .activity(.removeAllActivities):
             coordinator.removeActivities(for: moduleID)
         }
     }

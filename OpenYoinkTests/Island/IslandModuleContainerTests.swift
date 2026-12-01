@@ -42,6 +42,35 @@ final class IslandModuleContainerTests: XCTestCase {
         XCTAssertNil(coordinator.activities["late"])
     }
 
+    func testMediaReplacementNotifiesOnceWithoutLosingPrimaryActivity() async {
+        let runtime = CallbackIslandModuleRuntime(descriptor: IslandModuleCatalog.descriptor(for: .media))
+        let coordinator = IslandActivityCoordinator()
+        let container = makeContainer(runtime: runtime, coordinator: coordinator)
+        container.apply(configuration: .init(enabledModuleIDs: [.media], pinnedModuleIDs: []),
+                        isActive: true)
+        let playing = IslandActivity(id: "media", moduleID: .media, priority: .nowPlaying,
+                                     title: "Track", detail: nil, systemImage: "play.fill", expiresAt: nil)
+        let paused = IslandActivity(id: "media", moduleID: .media, priority: .nowPlaying,
+                                    title: "Track", detail: nil, systemImage: "pause.fill", expiresAt: nil)
+        let replacementApplied = expectation(description: "Media replacement applied")
+        coordinator.publish(playing)
+        var observed: [IslandActivity?] = []
+        coordinator.onStateDidChange = { [weak coordinator] in
+            let primary = coordinator?.primaryActivity()
+            observed.append(primary)
+            if primary == paused { replacementApplied.fulfill() }
+        }
+        defer {
+            coordinator.onStateDidChange = nil
+            container.stopAll()
+        }
+
+        runtime.replaceActivity(paused)
+        await fulfillment(of: [replacementApplied], timeout: 2)
+
+        XCTAssertEqual(observed, [paused])
+    }
+
     func testRuntimeCannotPublishActivityForAnotherModule() async {
         let runtime = RuntimeSpy(id: .timer)
         let coordinator = IslandActivityCoordinator()
@@ -57,7 +86,7 @@ final class IslandModuleContainerTests: XCTestCase {
     }
 
     private func makeContainer(
-        runtime: RuntimeSpy,
+        runtime: any IslandModuleRuntime,
         coordinator: IslandActivityCoordinator
     ) -> IslandModuleContainer {
         IslandModuleContainer(
@@ -79,20 +108,20 @@ final class IslandModuleContainerTests: XCTestCase {
 @MainActor
 private final class RuntimeSpy: IslandModuleRuntime {
     let descriptor: IslandModuleDescriptor
-    let events: AsyncStream<IslandModuleEvent>
-    private let continuation: AsyncStream<IslandModuleEvent>.Continuation
+    let events: AsyncStream<IslandModuleRuntimeEvent>
+    private let continuation: AsyncStream<IslandModuleRuntimeEvent>.Continuation
     private(set) var startCount = 0
     private(set) var stopCount = 0
 
     init(id: IslandModuleID) {
         descriptor = .init(id: id, title: id.rawValue,
                            systemImage: "circle", order: 0)
-        let stream = AsyncStream<IslandModuleEvent>.makeStream()
+        let stream = AsyncStream<IslandModuleRuntimeEvent>.makeStream()
         events = stream.stream
         continuation = stream.continuation
     }
 
     func start() { startCount += 1 }
     func stop() { stopCount += 1 }
-    func publish(_ event: IslandModuleEvent) { continuation.yield(event) }
+    func publish(_ event: IslandModuleEvent) { continuation.yield(.activity(event)) }
 }

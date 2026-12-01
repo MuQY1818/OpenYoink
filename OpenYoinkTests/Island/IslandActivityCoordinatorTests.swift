@@ -31,6 +31,54 @@ final class IslandActivityCoordinatorTests: XCTestCase {
         XCTAssertEqual(coordinator.primaryActivity()?.id, "transfer")
     }
 
+    func testIdenticalReplacementDoesNotNotify() {
+        let coordinator = IslandActivityCoordinator()
+        let media = activity(id: "media", module: .media, priority: .nowPlaying)
+        coordinator.replaceActivities(for: .media, with: media)
+        var notifications = 0
+        coordinator.onStateDidChange = { notifications += 1 }
+
+        coordinator.replaceActivities(for: .media, with: media)
+
+        XCTAssertEqual(notifications, 0)
+        XCTAssertEqual(coordinator.primaryActivity(), media)
+    }
+
+    func testReplacementPreservesOriginalAdvisorySpotlight() {
+        let coordinator = IslandActivityCoordinator()
+        let start = Date(timeIntervalSince1970: 1_000)
+        let end = start.addingTimeInterval(IslandActivityCoordinator.advisorySpotlightDuration)
+        let media = activity(id: "media", module: .media, priority: .nowPlaying)
+        let battery = activity(id: "power", module: .battery, priority: .powerChange)
+        let updated = activity(id: "power", module: .battery, priority: .powerChange,
+                               title: "Battery updated")
+        coordinator.publish(media, at: start)
+        coordinator.replaceActivities(for: .battery, with: battery, at: start)
+        XCTAssertEqual(coordinator.primaryActivity(at: start), battery)
+
+        let update = end.addingTimeInterval(-1)
+        coordinator.replaceActivities(for: .battery, with: updated, at: update)
+
+        XCTAssertEqual(coordinator.primaryActivity(at: update), updated)
+        XCTAssertEqual(coordinator.primaryActivity(at: end), media)
+    }
+
+    func testNilReplacementRemovesOnlyTargetModuleActivities() {
+        let coordinator = IslandActivityCoordinator()
+        let media = activity(id: "media", module: .media, priority: .nowPlaying)
+        coordinator.publish(media)
+        coordinator.publish(activity(id: "cpu", module: .system, priority: .systemWarning))
+        coordinator.publish(activity(id: "memory", module: .system, priority: .systemWarning))
+        var notifications = 0
+        coordinator.onStateDidChange = { notifications += 1 }
+
+        coordinator.replaceActivities(for: .system, with: nil)
+
+        XCTAssertEqual(coordinator.activities, [media.id: media])
+        XCTAssertEqual(coordinator.primaryActivity(), media)
+        XCTAssertEqual(notifications, 1)
+    }
+
     func testAdvisoryAlertYieldsToNowPlayingAfterItsSpotlight() {
         let coordinator = IslandActivityCoordinator()
         let start = Date(timeIntervalSince1970: 1_000)
@@ -197,8 +245,8 @@ final class IslandActivityCoordinatorTests: XCTestCase {
     }
 
     private func activity(id: String, module: IslandModuleID,
-                          priority: IslandActivityPriority) -> IslandActivity {
+                          priority: IslandActivityPriority, title: String? = nil) -> IslandActivity {
         .init(id: id, moduleID: module, priority: priority,
-              title: id, detail: nil, systemImage: "circle", expiresAt: nil)
+              title: title ?? id, detail: nil, systemImage: "circle", expiresAt: nil)
     }
 }
