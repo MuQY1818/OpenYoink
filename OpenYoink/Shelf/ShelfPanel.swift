@@ -25,7 +25,7 @@ final class ShelfPanel: NSPanel {
 
         isFloatingPanel = true
         level = .floating
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        collectionBehavior = FloatingPanelSpaceRecovery.joinedCollectionBehavior
         hidesOnDeactivate = false
         becomesKeyOnlyIfNeeded = true
 

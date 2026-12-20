@@ -2,6 +2,35 @@ import AppKit
 import OSLog
 import SwiftUI
 
+enum FloatingPanelSpaceRecovery {
+    static let joinedCollectionBehavior: NSWindow.CollectionBehavior = [
+        .canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .stationary
+    ]
+    static let activeSpaceCollectionBehavior: NSWindow.CollectionBehavior = [
+        .moveToActiveSpace, .canJoinAllApplications, .fullScreenAuxiliary
+    ]
+    /// Elapsed delays from the Space-change notification, in order.
+    static let retryDelays: [Duration] = [.milliseconds(200), .milliseconds(650)]
+
+    static func edgeTabNeedsPresentation(isEligible: Bool,
+                                         isDragging: Bool,
+                                         isPanelVisible: Bool,
+                                         isOnActiveSpace: Bool) -> Bool {
+        isEligible && !isDragging && (!isPanelVisible || !isOnActiveSpace)
+    }
+
+    static func classicPanelNeedsPresentation(isLogicallyVisible: Bool,
+                                              isEnabled: Bool,
+                                              isPanelVisible: Bool,
+                                              isOnActiveSpace: Bool,
+                                              isTransitioning: Bool) -> Bool {
+        isLogicallyVisible
+            && isEnabled
+            && !isTransitioning
+            && (!isPanelVisible || !isOnActiveSpace)
+    }
+}
+
 ///
 /// - `toggleShelf(animated:)` / `showShelf(animated:)` / `hideShelf(animated:)`
 @MainActor
@@ -57,6 +86,7 @@ final class ShelfWindowController: NSObject {
     /// Onboarding pauses every automatic hide without touching `autoHide`.
     private var onboardingPresentationCount = 0
     private var quickActionLayoutTask: Task<Void, Never>?
+    private var spaceRecoveryTask: Task<Void, Never>?
     private var classicFrameTransition = ShelfFrameTransitionState()
     private var classicVisibilityTransition = ShelfVisibilityTransitionState()
     let classicReveal = ShelfRevealState()
@@ -221,6 +251,7 @@ final class ShelfWindowController: NSObject {
 
     deinit {
         quickActionLayoutTask?.cancel()
+        spaceRecoveryTask?.cancel()
         NotificationCenter.default.removeObserver(self)
         NSWorkspace.shared.notificationCenter.removeObserver(self)
     }
@@ -229,6 +260,7 @@ final class ShelfWindowController: NSObject {
 
     func shutdown() {
         quickActionLayoutTask?.cancel()
+        spaceRecoveryTask?.cancel()
         islandSurface.shutdown()
     }
 
@@ -370,12 +402,12 @@ final class ShelfWindowController: NSObject {
         // screen right now, which fixes the first reveal inside a brand-new
         // full-screen Space. It cannot be combined with `.canJoinAllSpaces`,
         // so the panel switches to all-spaces behavior right after ordering.
-        classicPanel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        classicPanel.collectionBehavior = FloatingPanelSpaceRecovery.activeSpaceCollectionBehavior
         classicPanel.orderFrontRegardless()
         DispatchQueue.main.async { [weak self] in
             MainActor.assumeIsolated {
                 self?.classicPanel.collectionBehavior =
-                    [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+                    FloatingPanelSpaceRecovery.joinedCollectionBehavior
             }
         }
     }
@@ -606,10 +638,38 @@ final class ShelfWindowController: NSObject {
     }
 
     @objc private nonisolated func activeSpaceDidChange(_ notification: Notification) {
-        Task { @MainActor in
-            self.islandSurface.logIslandPresentation("active-space-changed")
-            self.revalidateFrameAfterSpaceChange()
+        Task { @MainActor [weak self] in
+            self?.handleActiveSpaceChange()
         }
+    }
+
+    private func handleActiveSpaceChange() {
+        islandSurface.logIslandPresentation("active-space-changed")
+        revalidateFrameAfterSpaceChange()
+        recoverClassicPanelOnActiveSpace()
+        scheduleActiveSpaceRecoveryRetries()
+    }
+
+    private func scheduleActiveSpaceRecoveryRetries() {
+        spaceRecoveryTask?.cancel()
+        spaceRecoveryTask = Task { @MainActor [weak self] in
+            let clock = ContinuousClock()
+            let start = clock.now
+            for delay in FloatingPanelSpaceRecovery.retryDelays {
+                do {
+                    try await clock.sleep(until: start.advanced(by: delay))
+                } catch {
+                    return
+                }
+                guard !Task.isCancelled else { return }
+                self?.retryActiveSpaceRecovery()
+            }
+        }
+    }
+
+    private func retryActiveSpaceRecovery() {
+        revalidateClassicFrameAfterSpaceChange()
+        recoverClassicPanelOnActiveSpace()
     }
 
     private func revalidateFrameAfterSpaceChange() {
@@ -618,6 +678,10 @@ final class ShelfWindowController: NSObject {
             // Island or truncate a pending collapse with an immediate resize.
             islandSurface.scheduleIslandLayoutUpdate()
         }
+        revalidateClassicFrameAfterSpaceChange()
+    }
+
+    private func revalidateClassicFrameAfterSpaceChange() {
         guard appState.isShelfVisible else { return }
         // Validate the destination during a slide, not its offscreen start.
         let frame = classicFrameTransition.targetFrame ?? classicLogicalFrame
@@ -628,6 +692,17 @@ final class ShelfWindowController: NSObject {
         _ = classicFrameTransition.request(corrected, currentFrame: classicLogicalFrame)
         resetClassicSurfaceHeight()
         classicPanel.setFrame(corrected, display: true)
+    }
+
+    private func recoverClassicPanelOnActiveSpace() {
+        guard FloatingPanelSpaceRecovery.classicPanelNeedsPresentation(
+            isLogicallyVisible: appState.isShelfVisible,
+            isEnabled: settings.classicShelfEnabled,
+            isPanelVisible: classicPanel.isVisible,
+            isOnActiveSpace: classicPanel.isOnActiveSpace,
+            isTransitioning: isClassicMorphing || dragStartMonitor.isDragInProgress
+        ) else { return }
+        presentClassicPanel()
     }
 
     private func applyClassicLayout(animated: Bool = true) {

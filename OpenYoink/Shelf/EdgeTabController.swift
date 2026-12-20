@@ -18,6 +18,7 @@ final class EdgeTabController: NSObject {
     private let onShowShelf: @MainActor () -> Void
 
     private var isTabBeingDragged = false
+    private var spaceRecoveryTask: Task<Void, Never>?
 
     /// A file drag with importable content hovers over the tab.
     private var isDropTargeted = false
@@ -102,12 +103,20 @@ final class EdgeTabController: NSObject {
             name: NSApplication.didChangeScreenParametersNotification,
             object: nil
         )
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self,
+            selector: #selector(activeSpaceDidChange(_:)),
+            name: NSWorkspace.activeSpaceDidChangeNotification,
+            object: nil
+        )
         // Initial evaluation: the shelf starts hidden, so the tab appears without animation.
         applyState(animated: false)
     }
 
     deinit {
+        spaceRecoveryTask?.cancel()
         NotificationCenter.default.removeObserver(self)
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
     }
 
     // MARK: - Visibility state machine
@@ -186,8 +195,14 @@ final class EdgeTabController: NSObject {
     /// and order front regardless of activation so the tab also joins another
     /// app's full-screen Space instead of staying on its previous one.
     private func presentTabPanel() {
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        panel.collectionBehavior = FloatingPanelSpaceRecovery.activeSpaceCollectionBehavior
         panel.orderFrontRegardless()
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                self?.panel.collectionBehavior =
+                    FloatingPanelSpaceRecovery.joinedCollectionBehavior
+            }
+        }
     }
 
     private func restoreTabAlpha(animated: Bool) {
@@ -308,8 +323,53 @@ final class EdgeTabController: NSObject {
     }
 
     @objc private nonisolated func screenParametersDidChange(_ notification: Notification) {
-        Task { @MainActor in
-            self.applyState(animated: true)
+        Task { @MainActor [weak self] in
+            self?.applyState(animated: true)
+        }
+    }
+
+    @objc private nonisolated func activeSpaceDidChange(_ notification: Notification) {
+        Task { @MainActor [weak self] in
+            self?.handleActiveSpaceChange()
+        }
+    }
+
+    private func handleActiveSpaceChange() {
+        recoverTabOnActiveSpace()
+        scheduleSpaceRecoveryRetries()
+    }
+
+    private func scheduleSpaceRecoveryRetries() {
+        spaceRecoveryTask?.cancel()
+        spaceRecoveryTask = Task { @MainActor [weak self] in
+            let clock = ContinuousClock()
+            let start = clock.now
+            for delay in FloatingPanelSpaceRecovery.retryDelays {
+                do {
+                    try await clock.sleep(until: start.advanced(by: delay))
+                } catch {
+                    return
+                }
+                guard !Task.isCancelled else { return }
+                self?.recoverTabOnActiveSpace()
+            }
+        }
+    }
+
+    private func recoverTabOnActiveSpace() {
+        guard shouldBeVisible, !isTabBeingDragged else { return }
+        let needsActiveSpacePresentation =
+            FloatingPanelSpaceRecovery.edgeTabNeedsPresentation(
+                isEligible: shouldBeVisible,
+                isDragging: isTabBeingDragged,
+                isPanelVisible: panel.isVisible,
+                isOnActiveSpace: panel.isOnActiveSpace
+            )
+        // A hidden, eligible tab is presented by applyState. For a visible tab,
+        // this restores its nonanimated layout without disturbing a healthy window.
+        applyState(animated: false)
+        if needsActiveSpacePresentation, !panel.isOnActiveSpace {
+            presentTabPanel()
         }
     }
 }
