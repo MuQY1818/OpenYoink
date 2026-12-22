@@ -86,6 +86,25 @@ final class FloatingPanelSpaceRecoveryPolicyTests: XCTestCase {
         ))
     }
 
+    func testClassicShelfCanRecoverAfterDragGuardClears() {
+        let wasDragging = FloatingPanelSpaceRecovery.classicPanelNeedsPresentation(
+            isLogicallyVisible: true,
+            isEnabled: true,
+            isPanelVisible: true,
+            isOnActiveSpace: false,
+            isTransitioning: true
+        )
+        let dragEnded = FloatingPanelSpaceRecovery.classicPanelNeedsPresentation(
+            isLogicallyVisible: true,
+            isEnabled: true,
+            isPanelVisible: true,
+            isOnActiveSpace: false,
+            isTransitioning: false
+        )
+        XCTAssertFalse(wasDragging)
+        XCTAssertTrue(dragEnded)
+    }
+
     func testClassicShelfDoesNotReorderHealthyPanel() {
         XCTAssertFalse(FloatingPanelSpaceRecovery.classicPanelNeedsPresentation(
             isLogicallyVisible: true,

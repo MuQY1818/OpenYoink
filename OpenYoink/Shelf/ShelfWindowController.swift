@@ -694,6 +694,10 @@ final class ShelfWindowController: NSObject {
         classicPanel.setFrame(corrected, display: true)
     }
 
+    func recoverClassicPanelAfterDrag() {
+        recoverClassicPanelOnActiveSpace()
+    }
+
     private func recoverClassicPanelOnActiveSpace() {
         guard FloatingPanelSpaceRecovery.classicPanelNeedsPresentation(
             isLogicallyVisible: appState.isShelfVisible,
