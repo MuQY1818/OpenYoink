@@ -9,6 +9,13 @@
         <description>Most recent changes with links to updates for OpenYoink.</description>
         <language>en</language>
         <item>
+            <title>Version 1.9.2</title>
+            <pubDate>Mon, 21 Dec 2026 23:39:29 -0800</pubDate>
+            <sparkle:version>59</sparkle:version>
+            <sparkle:shortVersionString>1.9.2</sparkle:shortVersionString>
+            <enclosure url="https://github.com/MuQY1818/OpenYoink/releases/download/v1.9.2/OpenYoink-1.9.2.dmg" sparkle:edSignature="/3+vgdYRKL1xxMb+axR0w0UqOKQw7DiYV5yY2q8UY7H4wMHHl8FPAnUP6B6bI/rWTx0CqCJvqVd+ZwurTgnWBQ==" length="5720220" type="application/octet-stream" />
+        </item>
+        <item>
             <title>Version 1.9.1</title>
             <pubDate>Mon, 30 Nov 2026 19:51:23 -0800</pubDate>
             <sparkle:version>58</sparkle:version>
